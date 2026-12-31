@@ -48,3 +48,13 @@ def analyze(text: str) -> dict:
     "is_empty": not letters,
   }
 
+def update_counters(text: str, counters: dict[str, Counter]) -> None:
+  tags = TAG_RE.findall(text)
+  counters["tags"].update(tags)
+  body = TAG_RE.sub(" ", text)
+  counters["chars"].update(c for c in body if not c.isspace())
+  for w in body.split():
+    if word_script(w) == "LATIN":
+      counters["latin_words"][w.lower().strip(".,?!'\"-–")] += 1
+    elif word_script(w) == "MIXED":
+      counters["mixed_words"][w] += 1
