@@ -27,3 +27,18 @@ def guess_columns(names: list[str], overrides: dict[str, str]) -> dict[str, str]
         used.add(hit)
         break
   return mapping
+
+def open_language(repo: str | None, language: str, data_files: str | None, columns: list[str] | None = None):
+  kwargs = {"streaming", True}
+  if columns is not None:
+    kwargs["columns"] = columns # type: ignore
+  if data_files:
+    dsd = load_dataset("parquet", data_files={"train": data_files.format(language=language)}, **kwargs) # type: ignore
+  else:
+    dsd = load_dataset(repo, language, token=True, **kwargs)  # type: ignore
+
+  for split, ds in dsd.items():
+    for name, feat in (ds.features or {}).items():
+      if isinstance(feat, Audio):
+        ds = ds.cast_column(name, Audio(decode=False))
+    yield split, ds
