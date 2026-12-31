@@ -42,3 +42,11 @@ def open_language(repo: str | None, language: str, data_files: str | None, colum
       if isinstance(feat, Audio):
         ds = ds.cast_column(name, Audio(decode=False))
     yield split, ds
+
+def schema(repo: str | None, language: str, data_files: str | None) -> dict[str, str]:
+  for _, ds in open_language(repo, language, data_files):
+    if ds.features is None:
+      row = next(iter(ds))
+      return {k: type(v).__name__ for k, v in row.items()}
+    return {k: repr(v) for k, v in ds.features.items()}
+  return {}
