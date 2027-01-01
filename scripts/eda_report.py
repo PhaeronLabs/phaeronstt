@@ -61,3 +61,123 @@ def duration_series(text: pd.DataFrame, troles: dict, audio: pd.DataFrame) -> tu
   if not audio.empty and "duration_s" in audio:
       return audio[["language", "n_chars", "duration_s"]].dropna(), "decoded audio sample"
   return pd.DataFrame(), "unavailable"
+
+# Section
+
+def overview(text, troles, dur, full_durations: bool):
+  spk, gen = role_col(text, troles, "speaker"), role_col(text, troles, "gender")
+  dist, state = role_col(text, troles, "district"), role_col(text, troles, "state")
+  g = text.groupby("language")
+  out = pd.DataFrame({"utterances": g.size()})
+  if full_durations:  # a sample's hours would be misleading here
+    out["hours"] = dur.groupby("language")["duration_s"].sum() / 3600
+  if spk:
+    out["speakers"] = g[spk].nunique()
+    out["median utts/speaker"] = text.groupby(["language", spk]).size().groupby("language").median()
+  if gen:
+    out["% female"] = g[gen].apply(lambda s: pct(s.astype(str).str.lower().str.startswith("f")))
+  if state:
+    out["states"] = g[state].nunique()
+  if dist:
+    out["districts"] = g[dist].nunique()
+  out["% empty transcript"] = g["is_empty"].apply(pct)
+  return out.sort_values("utterances", ascending=False)
+
+def durations(dur):
+  g = dur.groupby("language")["duration_s"]
+  out = pd.DataFrame({f"p{q}": g.quantile(q / 100) for q in (1, 5, 50, 95, 99)})
+  out["max"] = g.max()
+  out["% < 1 s"] = g.apply(lambda s: pct(s < 1))
+  out["% > 20 s"] = g.apply(lambda s: pct(s > 20))
+  out["% > 30 s"] = g.apply(lambda s: pct(s > 30))
+  return out
+
+def code_switching(text):
+  g = text.groupby("language")
+  words = g[["n_latin_words", "n_native_words", "n_mixed_script_words", "n_words"]].sum()
+  return pd.DataFrame({
+    "% utts with Latin words": g["n_latin_words"].apply(lambda s: pct(s > 0)),
+    "% Latin words": 100 * words["n_latin_words"] / words["n_words"].clip(lower=1),
+    "% mixed-script words": 100 * words["n_mixed_script_words"] / words["n_words"].clip(lower=1),
+    "% utts with >1 script": g["n_scripts"].apply(lambda s: pct(s > 1)),
+    "dominant script": g["dominant_script"].agg(lambda s: s.value_counts().index[0]),
+    "dominant share %": g["dominant_script"].agg(lambda s: 100 * s.value_counts(normalize=True).iloc[0]),
+  })
+
+def conventions(text, counters):
+  g = text.groupby("language")
+  out = pd.DataFrame({
+    "% with tags": g["n_tags"].apply(lambda s: pct(s > 0)),
+    "% with digits": g["has_digits"].apply(pct),
+    "% zero-width chars": g["has_zero_width"].apply(pct),
+    "% not NFC": g["nfc_changes"].apply(pct),
+  })
+  tags = {lang: ", ".join(f"`{t}` {n:,}" for t, n in list(c.get("tags", {}).items())[:8])
+    for lang, c in counters.items()}
+  out["top tags"] = pd.Series(tags)
+  return out
+
+def inventory_row(chars: Counter) -> dict:
+  counts = np.array(sorted(chars.values(), reverse=True), dtype=float)
+  cum = np.cumsum(counts) / counts.sum()
+  return {
+    "unique chars": len(counts),
+    "chars for 99.9%": int(np.searchsorted(cum, 0.999) + 1),
+    "chars for 99.99%": int(np.searchsorted(cum, 0.9999) + 1),
+    "punctuation": " ".join(ch for ch in chars if unicodedata.category(ch)[0] in "PS")[:80]
+  }
+
+def char_inventory(counters):
+  rows, union = {}, Counter()
+  for lang, c in counters.items():
+    chars = Counter(c.get("chars", {}))
+    union.update(chars)
+    rows[lang] = inventory_row(chars)
+  if union:
+    rows["ALL"] = inventory_row(union)
+  return pd.DataFrame(rows).T
+
+def ctc_feasibility(dur):
+  d = dur[dur["duration_s"] > 0].copy()
+  d["chars_per_s"] = d["n_chars"] / d["duration_s"]
+  d["frames"] = np.floor(d["duration_s"] / FRAME_S)
+  d["chars_per_frame"] = d["n_chars"] / d["frames"].clip(lower=1)
+  g = d.groupby("language")
+  out = pd.DataFrame({
+    "chars/s p50": g["chars_per_s"].median(),
+    "chars/s p99": g["chars_per_s"].quantile(0.99),
+    "chars/frame p99": g["chars_per_frame"].quantile(0.99),
+    "% chars > frames": g["chars_per_frame"].apply(lambda s: pct(s > 1)),
+    "% suspicious (<2 or >30 chars/s)": g["chars_per_s"].apply(lambda s: pct((s < 2) | (s > 30))),
+  })
+  return out, d
+
+def audio_quality(audio):
+  a = audio.dropna(subset=["duration_s"]) if "duration_s" in audio else pd.DataFrame()
+  if a.empty:
+      return pd.DataFrame()
+  g = a.groupby("language")
+  return pd.DataFrame({
+    "sample hours": g["duration_s"].sum() / 3600,
+    "sample rates": g["sample_rate"].agg(lambda s: ", ".join(f"{int(k)}" for k in s.value_counts().index)),
+    "% multichannel": g["channels"].apply(lambda s: pct(s > 1)),
+    "rms dBFS p50": g["rms_dbfs"].median(),
+    "% clipped (>0.1%)": g["clip_frac"].apply(lambda s: pct(s > 0.001)),
+    "speech frac p50": g["speech_frac"].median(),
+    "lead sil p95 s": g["lead_silence_s"].quantile(0.95),
+    "trail sil p95 s": g["trail_silence_s"].quantile(0.95),
+    "snr est p10 dB": g["snr_est_db"].quantile(0.10),
+    "bandwidth99 p50 Hz": g["bandwidth99_hz"].median(),
+    "% narrowband (<4 kHz)": g["bandwidth99_hz"].apply(lambda s: pct(s < 4000)),
+    "% decode errors": g["decode_error"].apply(lambda s: pct(s.notna())) if "decode_error" in a else 0.0,
+  })
+
+
+def speaker_split(text, troles, dur):
+  spk = role_col(text, troles, "speaker")
+  if not spk or dur.empty or len(dur) != len(text):
+    return pd.DataFrame()
+  bucket = text[spk].astype(str).map(lambda s: zlib.crc32(s.encode()) % 100)
+  split = np.where(bucket < 90, "train", np.where(bucket < 95, "valid", "test"))
+  hours = dur.assign(split=split).groupby(["language", "split"])["duration_s"].sum().unstack() / 3600
+  return hours[[c for c in ("train", "valid", "test") if c in hours]]
