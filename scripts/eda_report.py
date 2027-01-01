@@ -215,3 +215,72 @@ def figures(dur, ctc_df, text, troles, fig_dir: Path) -> list[str]:
     fig.tight_layout(); fig.savefig(fig_dir / "speakers.png", dpi=120); plt.close(fig)
     made.append("speakers.png")
   return made
+
+def main() -> None:
+  ap = argparse.ArgumentParser()
+  ap.add_argument("--data", default="data/eda")
+  ap.add_argument("--out", default="experiments/eda")
+  args = ap.parse_args()
+  data, out = Path(args.data), Path(args.out)
+  out.mkdir(parents=True, exist_ok=True)
+
+  text, troles, counters = load(data / "text")
+  audio, _, _ = load(data / "audio")
+  if text.empty and audio.empty:
+    raise SystemExit(f"nothing in {data}/text or {data}/audio: run eda_collect.py first")
+  if text.empty:  # audio sample also carries transcript stats
+    text, troles = audio, {}
+  dur, dur_source = duration_series(text, troles, audio)
+
+  md = ["# Vaani EDA report", "",
+    f"Text pass: {len(text):,} utterances, {text.language.nunique()} languages. "
+    f"Audio sample: {len(audio):,} utterances. Durations from: {dur_source}.", ""]
+  ov = overview(text, troles, dur, full_durations=dur_source.startswith("metadata"))
+  ov.to_csv(out / "summary.csv")
+  md += ["## 1. Coverage", "", md_table(ov), ""]
+
+  if not dur.empty:
+    md += ["## 2. Durations (s)", "", f"Source: {dur_source}.", "", md_table(durations(dur)), ""]
+  md += ["## 3. Code-switching and scripts", "",
+    "Latin words are words written in Latin script. English loanwords written in a native script "
+    "are NOT detected here; check them by reading samples.", "", md_table(code_switching(text)), ""]
+  for lang, c in counters.items():
+    latin = list(c.get("latin_words", {}).items())[:30]
+    if latin:
+      md.append(f"- **{lang}** top Latin words: " + ", ".join(f"{w} ({n:,})" for w, n in latin))
+  md += ["", "## 4. Transcript conventions", "", md_table(conventions(text, counters)), ""]
+  if counters:
+    md += ["## 5. Character inventory (tokenizer input)", "", md_table(char_inventory(counters)), ""]
+  ctc_df = pd.DataFrame()
+  if not dur.empty:
+    ctc_tbl, ctc_df = ctc_feasibility(dur)
+    md += ["## 6. Speaking rate and CTC feasibility", "",
+      f"Encoder frame = {FRAME_S * 1000:.0f} ms. CTC needs at least one frame per output token "
+      "(two for repeated tokens). Letters per frame is an upper bound for BPE tokens per frame.", "",
+      md_table(ctc_tbl), ""]
+  sp = speaker_split(text, troles, dur)
+  if not sp.empty:
+    md += ["## 7. Speaker-disjoint split (90/5/5 by speaker hash), hours", "", md_table(sp), ""]
+  aq = audio_quality(audio)
+  if not aq.empty:
+    md += ["## 8. Audio quality (sample)", "",
+    "`bandwidth99` is the frequency under which 99% of energy lies. Telephone audio is band-limited "
+    "to about 3.4 kHz (narrowband) or 7 kHz (wideband).", "", md_table(aq), ""]
+
+  figs = figures(dur, ctc_df, text, troles, out / "figures")
+  if figs:
+    md += ["## Figures", ""] + [f"![{f}](figures/{f})" for f in figs] + [""]
+
+  samples = text.groupby("language").apply(lambda s: s.sample(min(len(s), 8), random_state=0), include_groups=False).reset_index(level=0) # type: ignore
+  md += ["## Random transcripts (read these)", ""]
+  for lang, sub in samples.groupby("language"):
+    md.append(f"**{lang}**")
+    md += [f"- {t}" for t in sub["text"]]
+    md.append("")
+
+  (out / "report.md").write_text("\n".join(md), encoding="utf-8")
+  print(f"wrote {out / 'report.md'} ({len(figs)} figures)")
+
+
+if __name__ == "__main__":
+  main()
