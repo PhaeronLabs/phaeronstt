@@ -88,8 +88,9 @@ def fake_vaani(tmp_path_factory):
   return root
 
 
-def run(*args):
-  proc = subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+def run(module, *args):
+  proc = subprocess.run([sys.executable, "-m", module, *args], cwd=ROOT,
+    capture_output=True, text=True, encoding="utf-8")
   assert proc.returncode == 0, proc.stderr[-3000:]
   return proc.stdout
 
@@ -98,20 +99,20 @@ def test_pipeline_end_to_end(fake_vaani, tmp_path):
   files = str(fake_vaani / "{language}" / "*.parquet")
   data, out = tmp_path / "eda", tmp_path / "report"
 
-  probe = run("scripts/eda_probe.py", "--data-files", files, "--languages", "Kannada", "--out", str(data / "probe.json"))
+  probe = run("scripts.eda_probe", "--data-files", files, "--languages", "Kannada", "--out", str(data / "probe.json"))
   assert "speakerID" in probe and "transcription" in probe
 
-  run("scripts/eda_collect.py", "--mode", "text", "--data-files", files, "--languages", *LANGS, "--out", str(data))
-  run("scripts/eda_collect.py", "--mode", "audio", "--data-files", files, "--languages", *LANGS,
+  run("scripts.eda_collect", "--mode", "text", "--data-files", files, "--languages", *LANGS, "--out", str(data))
+  run("scripts.eda_collect", "--mode", "audio", "--data-files", files, "--languages", *LANGS,
       "--max-rows", "12", "--out", str(data))
-  assert "skipping" in run("scripts/eda_collect.py", "--mode", "text", "--data-files", files,
-                            "--languages", "Kannada", "--out", str(data))
+  assert "skipping" in run("scripts.eda_collect", "--mode", "text", "--data-files", files,
+                           "--languages", "Kannada", "--out", str(data))
 
   text = pd.read_parquet(data / "text" / "Kannada.parquet")
   assert len(text) == 30 and "audio" not in text.columns
   assert len(pd.read_parquet(data / "audio" / "Hindi.parquet")) == 12
 
-  run("scripts/eda_report.py", "--data", str(data), "--out", str(out))
+  run("scripts.eda_report", "--data", str(data), "--out", str(out))
   report = (out / "report.md").read_text(encoding="utf-8")
   for heading in ["1. Coverage", "2. Durations", "3. Code-switching", "4. Transcript conventions",
                   "5. Character inventory", "6. Speaking rate", "8. Audio quality", "Random transcripts"]:
