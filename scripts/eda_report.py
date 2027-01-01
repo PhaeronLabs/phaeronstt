@@ -181,3 +181,37 @@ def speaker_split(text, troles, dur):
   split = np.where(bucket < 90, "train", np.where(bucket < 95, "valid", "test"))
   hours = dur.assign(split=split).groupby(["language", "split"])["duration_s"].sum().unstack() / 3600
   return hours[[c for c in ("train", "valid", "test") if c in hours]]
+
+# Figures
+
+def figures(dur, ctc_df, text, troles, fig_dir: Path) -> list[str]:
+  fig_dir.mkdir(parents=True, exist_ok=True)
+  made = []
+  if not dur.empty:
+    fig, ax = plt.subplots(figsize=(8, 4))
+    for lang, s in dur.groupby("language")["duration_s"]:
+        ax.hist(s.clip(upper=40), bins=80, histtype="step", density=True, label=lang)
+    ax.set(xlabel="duration (s, clipped at 40)", ylabel="density", title="Utterance duration")
+    ax.legend(fontsize=7, ncol=2)
+    fig.tight_layout(); fig.savefig(fig_dir / "durations.png", dpi=120); plt.close(fig)
+    made.append("durations.png")
+  if not ctc_df.empty:
+    fig, ax = plt.subplots(figsize=(8, 4))
+    langs = sorted(ctc_df["language"].unique())
+    ax.boxplot([ctc_df.loc[ctc_df.language == l, "chars_per_s"].clip(upper=40) for l in langs],
+                tick_labels=langs, showfliers=False)
+    ax.set(ylabel="letters per second", title="Speaking rate (transcript letters / audio second)")
+    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
+    fig.tight_layout(); fig.savefig(fig_dir / "speaking_rate.png", dpi=120); plt.close(fig)
+    made.append("speaking_rate.png")
+  spk = role_col(text, troles, "speaker")
+  if spk:
+    fig, ax = plt.subplots(figsize=(8, 4))
+    for lang, sub in text.groupby("language"):
+      counts = np.sort(sub.groupby(spk).size().values)
+      ax.plot(counts, np.arange(1, len(counts) + 1) / len(counts), label=lang)
+    ax.set(xscale="log", xlabel="utterances per speaker", ylabel="fraction of speakers", title="Speaker CDF")
+    ax.legend(fontsize=7, ncol=2)
+    fig.tight_layout(); fig.savefig(fig_dir / "speakers.png", dpi=120); plt.close(fig)
+    made.append("speakers.png")
+  return made
