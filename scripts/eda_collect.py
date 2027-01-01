@@ -1,5 +1,6 @@
 import os
 import argparse
+import json
 import time
 from dotenv import load_dotenv
 from collections import Counter, defaultdict
@@ -54,3 +55,38 @@ def collect_language(args, lang: str, out_dir: Path) -> None:
       if (args.max_rows and len(rows) >= args.max_rows) or (args.max_hours and hours >= args.max_hours):
         done = True
         break
+
+  df = pd.DataFrame(rows)
+  df.to_parquet(out_dir / f"{lang}.parquet", index=False)
+  (out_dir / f"{lang}.roles.json").write_text(json.dumps(roles), encoding="utf-8")
+  if args.mode == "text":
+    top = {k: dict(c.most_common(TOP_K)) for k, c in counters.items()}
+    (out_dir / f"{lang}.counters.json").write_text(json.dumps(top, ensure_ascii=False), encoding="utf-8")
+  print(f"{lang}: {len(df):,} rows, {errors} decode errors, {time.time() - t0:.0f}s")
+
+def main() -> None:
+  ap = argparse.ArgumentParser()
+  ap.add_argument("--mode", choices=["text", "audio"], required=True)
+  ap.add_argument("--repo", default=REPO)
+  ap.add_argument("--languages", nargs="+", required=True)
+  ap.add_argument("--data-files", help="local parquet glob instead of the hub (testing)")
+  ap.add_argument("--col", nargs="*", default=[], metavar="ROLE=COLUMN", help="override a guessed column")
+  ap.add_argument("--max-hours", type=float, default=0, help="audio mode: stop each language after this much audio")
+  ap.add_argument("--max-rows", type=int, default=0)
+  ap.add_argument("--out", default="data/eda")
+  ap.add_argument("--overwrite", action="store_true")
+  args = ap.parse_args()
+  if args.mode == "audio" and not (args.max_hours or args.max_rows):
+    ap.error("audio mode downloads full audio: set --max-hours or --max-rows")
+
+  out_dir = Path(args.out) / args.mode
+  out_dir.mkdir(parents=True, exist_ok=True)
+  for lang in args.languages:
+    if (out_dir / f"{lang}.parquet").exists() and not args.overwrite:
+      print(f"{lang}: already collected, skipping")
+      continue
+    collect_language(args, lang, out_dir)
+
+
+if __name__ == "__main__":
+  main()
