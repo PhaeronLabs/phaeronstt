@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import argparse
 import json
 from dotenv import load_dotenv
@@ -25,6 +26,7 @@ def repo_sizes(repo: str) -> dict[str, float]:
   return {k: round(v / 1e9, 2) for k, v in sorted(sizes.items(), key=lambda kv: -kv[1])}
 
 def main() -> None:
+  sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore
   ap = argparse.ArgumentParser()
   ap.add_argument("--repo", default=REPO)
   ap.add_argument("--languages", nargs="*", default=["Kannada", "Hindi"])
