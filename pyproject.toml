@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vaani-asr"
+version = "0.1.0"
+description = "Lightweight multilingual Conformer-CTC ASR for code-switched Indian speech, trained from scratch on Project Vaani."
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4",
+    "torchaudio>=2.4",
+    "soundfile>=0.12",
+    "sentencepiece>=0.2",
+    "jiwer>=3.0",
+    "pyyaml>=6.0",
+    "numpy>=1.26",
+    "tensorboard>=2.15",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+eda = ["datasets>=3.0", "huggingface_hub>=0.25", "pandas>=2.0", "pyarrow>=15", "matplotlib>=3.8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
