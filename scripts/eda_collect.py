@@ -1,23 +1,42 @@
-import os
+"""Step 2 of the EDA: one row of statistics per utterance, saved as parquet.
+
+Two passes, because the transcribed part alone is hundreds of GB of audio:
+
+  text   every utterance, metadata + transcript only. Parquet column projection
+         means audio bytes are never downloaded. Fast; full coverage.
+  audio  a capped sample per language (--max-hours), decoded for duration,
+         loudness, silence, clipping and bandwidth.
+
+    python -m scripts.eda_collect --mode text  --languages Kannada Hindi Telugu English
+    python -m scripts.eda_collect --mode audio --languages Kannada Hindi Telugu English --max-hours 3
+
+Outputs data/eda/{mode}/{language}.parquet (+ {language}.counters.json for text).
+Already-finished languages are skipped, so an interrupted run can be restarted.
+"""
+
 import argparse
 import json
+import os
 import time
-from dotenv import load_dotenv
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import pandas as pd
+from dotenv import load_dotenv
 
-from src.eda import audio, text
+from src.eda import audio as audio_stats
+from src.eda import text as text_stats
 from src.eda.source import guess_columns, open_language, schema
 
 load_dotenv()
 
-REPO = os.getenv("HF_REPO")
-TOP_K = 3000
+REPO = os.getenv("HF_REPO", "ARTPARK-IISc/Vaani-transcription-part")
+TOP_K = 3000  # entries kept per counter
+
 
 def parse_overrides(pairs: list[str]) -> dict[str, str]:
   return dict(p.split("=", 1) for p in pairs)
+
 
 def collect_language(args, lang: str, out_dir: Path) -> None:
   cols = schema(args.repo, lang, args.data_files)
@@ -27,24 +46,25 @@ def collect_language(args, lang: str, out_dir: Path) -> None:
   meta_cols = [c for c in cols if c != roles.get("audio")]
   projection = meta_cols if args.mode == "text" else None
 
-  rows, counters = [], defaultdict(Counter)
+  rows: list[dict] = []
+  counters: defaultdict[str, Counter] = defaultdict(Counter)
   hours, t0, errors, done = 0.0, time.time(), 0, False
 
   for split, ds in open_language(args.repo, lang, args.data_files, projection):
     if done:
       break
     for ex in ds:
-      text = ex.get(roles["text"]) or ""
+      transcript = ex.get(roles["text"]) or ""
       row = {"language": lang, "split": split}
       row.update({c: ex[c] for c in meta_cols if isinstance(ex.get(c), (str, int, float, bool)) or ex.get(c) is None})
-      row["text"] = text
-      row.update(text.analyze(text))  # type: ignore
+      row["text"] = transcript
+      row.update(text_stats.analyze(transcript))
       if args.mode == "text":
-        text.update_counters(text, counters)  # type: ignore
+        text_stats.update_counters(transcript, counters)
       else:
         try:
-          x, sr, channels = audio.decode(ex[roles["audio"]]["bytes"])
-          row.update(audio.analyse(x, sr), channels=channels) # type: ignore
+          x, sr, channels = audio_stats.decode(ex[roles["audio"]]["bytes"])
+          row.update(audio_stats.analyze(x, sr), channels=channels)
           hours += row["duration_s"] / 3600
         except Exception as e:
           errors += 1
@@ -63,6 +83,7 @@ def collect_language(args, lang: str, out_dir: Path) -> None:
     top = {k: dict(c.most_common(TOP_K)) for k, c in counters.items()}
     (out_dir / f"{lang}.counters.json").write_text(json.dumps(top, ensure_ascii=False), encoding="utf-8")
   print(f"{lang}: {len(df):,} rows, {errors} decode errors, {time.time() - t0:.0f}s")
+
 
 def main() -> None:
   ap = argparse.ArgumentParser()
